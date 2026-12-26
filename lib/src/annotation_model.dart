@@ -1,0 +1,215 @@
+import 'dart:math' as math;
+
+/// Active drawing tool in the screen annotation overlay.
+enum AnnotationTool {
+  pen,
+  highlighter,
+  eraser,
+}
+
+/// Eraser behavior: partial pixel clearing vs whole-stroke removal.
+enum EraserMode {
+  pixel,
+  stroke,
+}
+
+/// A single sampled point along an annotation stroke.
+final class StrokePoint {
+  const StrokePoint(this.x, this.y, {this.pressure = 0.5});
+
+  final double x;
+  final double y;
+
+  /// Normalized pen pressure in `[0.0, 1.0]`. Defaults to `0.5` for mouse/touch.
+  final double pressure;
+}
+
+/// Immutable finished or in-progress stroke.
+final class AnnotationStroke {
+  const AnnotationStroke({
+    required this.tool,
+    required this.colorValue,
+    required this.baseWidth,
+    required this.points,
+    this.pressureSensitive = false,
+  });
+
+  final AnnotationTool tool;
+
+  /// 32-bit ARGB color value (`0xAARRGGBB`), kept UI-independent for pure-Dart tests.
+  final int colorValue;
+
+  /// Base logical stroke width in logical pixels.
+  final double baseWidth;
+
+  /// Sampled points along the path.
+  final List<StrokePoint> points;
+
+  /// Whether per-point pressure modulates the drawn stroke width.
+  final bool pressureSensitive;
+
+  bool get isPixelEraser => tool == AnnotationTool.eraser;
+
+  /// Minimum squared distance from point `(px, py)` to any segment in this stroke.
+  bool hitTest(double px, double py, double hitRadius) {
+    if (points.isEmpty) return false;
+    final effectiveRadius = hitRadius + baseWidth * 0.5;
+    final r2 = effectiveRadius * effectiveRadius;
+    if (points.length == 1) {
+      final dx = px - points.first.x;
+      final dy = py - points.first.y;
+      return dx * dx + dy * dy <= r2;
+    }
+    for (var i = 0; i < points.length - 1; i++) {
+      final a = points[i];
+      final b = points[i + 1];
+      if (_distSquaredToSegment(px, py, a.x, a.y, b.x, b.y) <= r2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static double _distSquaredToSegment(
+    double px,
+    double py,
+    double ax,
+    double ay,
+    double bx,
+    double by,
+  ) {
+    final abx = bx - ax;
+    final aby = by - ay;
+    final apx = px - ax;
+    final apy = py - ay;
+    final abLen2 = abx * abx + aby * aby;
+    if (abLen2 <= 1e-6) {
+      return apx * apx + apy * apy;
+    }
+    final t = ((apx * abx + apy * aby) / abLen2).clamp(0.0, 1.0);
+    final cx = ax + abx * t;
+    final cy = ay + aby * t;
+    final dx = px - cx;
+    final dy = py - cy;
+    return dx * dx + dy * dy;
+  }
+}
+
+/// Curated palette of vibrant, high-contrast annotation inks (ARGB).
+const List<int> kAnnotationPalette = <int>[
+  0xFFFF3B30, // Annotation Red (default)
+  0xFFFF9500, // Amber Orange
+  0xFFFFD60A, // Luminous Yellow
+  0xFF30D158, // Emerald Green
+  0xFF0A84FF, // Azure Blue
+  0xFFBF5AF2, // Violet
+  0xFFFFFFFF, // Pure White (dark backgrounds)
+  0xFF1C1C1E, // Ink Black (light backgrounds)
+];
+
+/// Four quick pen thickness presets in logical pixels.
+const List<double> kPenWidths = <double>[2.5, 4.5, 8.0, 14.0];
+
+/// Three quick eraser diameters in logical pixels.
+const List<double> kEraserWidths = <double>[22.0, 38.0, 60.0];
+
+/// Pure-Dart document model managing strokes with full undo/redo history,
+/// stroke-level erasing, and clear recovery.
+final class AnnotationDocument {
+  AnnotationDocument({List<AnnotationStroke>? initialStrokes})
+    : _strokes = List<AnnotationStroke>.of(initialStrokes ?? const []);
+
+  static const int maxHistory = 64;
+
+  List<AnnotationStroke> _strokes;
+  final List<List<AnnotationStroke>> _undoStack = <List<AnnotationStroke>>[];
+  final List<List<AnnotationStroke>> _redoStack = <List<AnnotationStroke>>[];
+
+  List<AnnotationStroke> get strokes => List<AnnotationStroke>.unmodifiable(_strokes);
+  bool get isEmpty => _strokes.isEmpty;
+  bool get hasInk => _strokes.any((s) => !s.isPixelEraser);
+  bool get hasPixelEraser => _strokes.any((s) => s.isPixelEraser);
+  bool get canUndo => _undoStack.isNotEmpty;
+  bool get canRedo => _redoStack.isNotEmpty;
+
+  void _pushUndoSnapshot() {
+    _undoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
+    if (_undoStack.length > maxHistory) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+  }
+
+  void addStroke(AnnotationStroke stroke) {
+    if (stroke.points.isEmpty) return;
+    _pushUndoSnapshot();
+    _strokes = <AnnotationStroke>[..._strokes, stroke];
+  }
+
+  /// Removes all non-eraser strokes touched by `(x, y)` within [radius].
+  /// Returns `true` if at least one stroke was removed.
+  ///
+  /// Pass [recordUndo] = `false` when continuing an already-snapshotted scrub
+  /// gesture so one continuous erase swipe undoes in a single step.
+  bool eraseStrokesAt(
+    double x,
+    double y,
+    double radius, {
+    required bool recordUndo,
+  }) {
+    var hitAny = false;
+    final remaining = <AnnotationStroke>[];
+    for (final stroke in _strokes) {
+      if (!stroke.isPixelEraser && stroke.hitTest(x, y, radius)) {
+        hitAny = true;
+      } else {
+        remaining.add(stroke);
+      }
+    }
+    if (!hitAny) return false;
+    if (recordUndo) {
+      _pushUndoSnapshot();
+    }
+    // If all ink strokes are gone, drop orphaned pixel-eraser masks too.
+    if (!remaining.any((s) => !s.isPixelEraser)) {
+      _strokes = <AnnotationStroke>[];
+    } else {
+      _strokes = remaining;
+    }
+    return true;
+  }
+
+  bool clear() {
+    if (_strokes.isEmpty) return false;
+    _pushUndoSnapshot();
+    _strokes = <AnnotationStroke>[];
+    return true;
+  }
+
+  bool undo() {
+    if (_undoStack.isEmpty) return false;
+    _redoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
+    _strokes = List<AnnotationStroke>.of(_undoStack.removeLast());
+    return true;
+  }
+
+  bool redo() {
+    if (_redoStack.isEmpty) return false;
+    _undoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
+    _strokes = List<AnnotationStroke>.of(_redoStack.removeLast());
+    return true;
+  }
+
+  /// Computes pressure-modulated stroke radius for a point on a pen stroke.
+  static double effectiveWidth(
+    double baseWidth,
+    double pressure, {
+    required bool pressureSensitive,
+  }) {
+    if (!pressureSensitive) return baseWidth;
+    final p = pressure.clamp(0.0, 1.0);
+    // Smooth perceptual curve: light touch = 0.42x, normal = 1.0x, heavy = 1.55x.
+    final factor = 0.42 + 1.13 * math.pow(p, 0.78).toDouble();
+    return baseWidth * factor;
+  }
+}
