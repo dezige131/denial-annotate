@@ -32,7 +32,53 @@ final class AnnotationStroke {
     required this.baseWidth,
     required this.points,
     this.pressureSensitive = false,
+    this.minX,
+    this.minY,
+    this.maxX,
+    this.maxY,
   });
+
+  /// Creates an immutable committed stroke with precomputed AABB bounds for
+  /// O(1) stroke-eraser rejection.
+  factory AnnotationStroke.withBounds({
+    required AnnotationTool tool,
+    required int colorValue,
+    required double baseWidth,
+    required List<StrokePoint> points,
+    bool pressureSensitive = false,
+  }) {
+    if (points.isEmpty) {
+      return AnnotationStroke(
+        tool: tool,
+        colorValue: colorValue,
+        baseWidth: baseWidth,
+        points: const <StrokePoint>[],
+        pressureSensitive: pressureSensitive,
+      );
+    }
+    var minX = points.first.x;
+    var maxX = minX;
+    var minY = points.first.y;
+    var maxY = minY;
+    for (var i = 1; i < points.length; i++) {
+      final p = points[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return AnnotationStroke(
+      tool: tool,
+      colorValue: colorValue,
+      baseWidth: baseWidth,
+      points: List<StrokePoint>.unmodifiable(points),
+      pressureSensitive: pressureSensitive,
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
+    );
+  }
 
   final AnnotationTool tool;
 
@@ -48,12 +94,27 @@ final class AnnotationStroke {
   /// Whether per-point pressure modulates the drawn stroke width.
   final bool pressureSensitive;
 
+  /// Optional precomputed bounding box for fast hit-testing.
+  final double? minX;
+  final double? minY;
+  final double? maxX;
+  final double? maxY;
+
   bool get isPixelEraser => tool == AnnotationTool.eraser;
 
   /// Minimum squared distance from point `(px, py)` to any segment in this stroke.
   bool hitTest(double px, double py, double hitRadius) {
     if (points.isEmpty) return false;
     final effectiveRadius = hitRadius + baseWidth * 0.5;
+    final bMinX = minX;
+    if (bMinX != null) {
+      if (px < bMinX - effectiveRadius ||
+          px > maxX! + effectiveRadius ||
+          py < minY! - effectiveRadius ||
+          py > maxY! + effectiveRadius) {
+        return false;
+      }
+    }
     final r2 = effectiveRadius * effectiveRadius;
     if (points.length == 1) {
       final dx = px - points.first.x;
@@ -117,15 +178,30 @@ const List<double> kEraserWidths = <double>[22.0, 38.0, 60.0];
 /// stroke-level erasing, and clear recovery.
 final class AnnotationDocument {
   AnnotationDocument({List<AnnotationStroke>? initialStrokes})
-    : _strokes = List<AnnotationStroke>.of(initialStrokes ?? const []);
+    : _strokes = List<AnnotationStroke>.of(initialStrokes ?? const []) {
+    _unmodifiableStrokes = List<AnnotationStroke>.unmodifiable(_strokes);
+  }
 
   static const int maxHistory = 64;
 
   List<AnnotationStroke> _strokes;
+  late List<AnnotationStroke> _unmodifiableStrokes;
   final List<List<AnnotationStroke>> _undoStack = <List<AnnotationStroke>>[];
   final List<List<AnnotationStroke>> _redoStack = <List<AnnotationStroke>>[];
 
-  List<AnnotationStroke> get strokes => List<AnnotationStroke>.unmodifiable(_strokes);
+  int _revision = 0;
+  int _fullRebuildRevision = 0;
+
+  List<AnnotationStroke> get strokes => _unmodifiableStrokes;
+
+  /// Monotonically incremented on every committed document mutation.
+  int get revision => _revision;
+
+  /// Matches [revision] whenever a non-append mutation (`undo`, `redo`,
+  /// `clear`, or `eraseStrokesAt`) requires a full offscreen raster rebuild.
+  /// Remains unchanged on `addStroke`, allowing O(1) incremental ink baking.
+  int get fullRebuildRevision => _fullRebuildRevision;
+
   bool get isEmpty => _strokes.isEmpty;
   bool get hasInk => _strokes.any((s) => !s.isPixelEraser);
   bool get hasPixelEraser => _strokes.any((s) => s.isPixelEraser);
@@ -133,17 +209,29 @@ final class AnnotationDocument {
   bool get canRedo => _redoStack.isNotEmpty;
 
   void _pushUndoSnapshot() {
-    _undoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
+    _undoStack.add(_unmodifiableStrokes);
     if (_undoStack.length > maxHistory) {
       _undoStack.removeAt(0);
     }
     _redoStack.clear();
   }
 
+  void _setStrokes(
+    List<AnnotationStroke> next, {
+    required bool fullRebuild,
+  }) {
+    _strokes = next;
+    _unmodifiableStrokes = List<AnnotationStroke>.unmodifiable(_strokes);
+    _revision++;
+    if (fullRebuild) {
+      _fullRebuildRevision = _revision;
+    }
+  }
+
   void addStroke(AnnotationStroke stroke) {
     if (stroke.points.isEmpty) return;
     _pushUndoSnapshot();
-    _strokes = <AnnotationStroke>[..._strokes, stroke];
+    _setStrokes(<AnnotationStroke>[..._strokes, stroke], fullRebuild: false);
   }
 
   /// Removes all non-eraser strokes touched by `(x, y)` within [radius].
@@ -172,9 +260,9 @@ final class AnnotationDocument {
     }
     // If all ink strokes are gone, drop orphaned pixel-eraser masks too.
     if (!remaining.any((s) => !s.isPixelEraser)) {
-      _strokes = <AnnotationStroke>[];
+      _setStrokes(<AnnotationStroke>[], fullRebuild: true);
     } else {
-      _strokes = remaining;
+      _setStrokes(remaining, fullRebuild: true);
     }
     return true;
   }
@@ -182,21 +270,27 @@ final class AnnotationDocument {
   bool clear() {
     if (_strokes.isEmpty) return false;
     _pushUndoSnapshot();
-    _strokes = <AnnotationStroke>[];
+    _setStrokes(<AnnotationStroke>[], fullRebuild: true);
     return true;
   }
 
   bool undo() {
     if (_undoStack.isEmpty) return false;
-    _redoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
-    _strokes = List<AnnotationStroke>.of(_undoStack.removeLast());
+    _redoStack.add(_unmodifiableStrokes);
+    _setStrokes(
+      List<AnnotationStroke>.of(_undoStack.removeLast()),
+      fullRebuild: true,
+    );
     return true;
   }
 
   bool redo() {
     if (_redoStack.isEmpty) return false;
-    _undoStack.add(List<AnnotationStroke>.unmodifiable(_strokes));
-    _strokes = List<AnnotationStroke>.of(_redoStack.removeLast());
+    _undoStack.add(_unmodifiableStrokes);
+    _setStrokes(
+      List<AnnotationStroke>.of(_redoStack.removeLast()),
+      fullRebuild: true,
+    );
     return true;
   }
 

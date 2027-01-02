@@ -251,12 +251,16 @@ final class AnnotateController extends Notifier<AnnotateState> {
   }
 
   List<AnnotationStroke> get committedStrokes => _document.strokes;
+  int get documentRevision => _document.revision;
+  int get documentFullRebuildRevision => _document.fullRebuildRevision;
   AnnotationStroke? get activeStroke => _activeStroke;
   Offset? get eraserCursor => _eraserCursor;
   bool get awaitingCornerStrokeLift => _awaitingCornerStrokeLift;
 
-  double get liveStylusPressure => _liveStylusPressure;
-  bool get hasLiveStylusPressure => _liveStylusHasPressure;
+  double get liveStylusPressure =>
+      _watcher?.hasLivePressure == true ? _watcher!.livePressure : _liveStylusPressure;
+  bool get hasLiveStylusPressure =>
+      (_watcher?.hasLivePressure ?? false) || _liveStylusHasPressure;
 
   void ensureWatcherStarted() {
     if (_watcher != null || !Platform.isLinux) return;
@@ -784,11 +788,11 @@ final class AnnotateController extends Notifier<AnnotateState> {
 
     if (stroke != null && points != null && points.isNotEmpty) {
       _document.addStroke(
-        AnnotationStroke(
+        AnnotationStroke.withBounds(
           tool: stroke.tool,
           colorValue: stroke.colorValue,
           baseWidth: stroke.baseWidth,
-          points: List<StrokePoint>.unmodifiable(points),
+          points: points,
           pressureSensitive: stroke.pressureSensitive,
         ),
       );
@@ -826,8 +830,14 @@ final class AnnotateController extends Notifier<AnnotateState> {
     required bool isStylus,
     required double pointerPressure,
   }) {
-    if (isStylus && _liveStylusHasPressure) {
-      return _liveStylusPressure.clamp(0.0, 1.0);
+    if (isStylus) {
+      final watcher = _watcher;
+      if (watcher != null && watcher.hasLivePressure) {
+        return watcher.livePressure;
+      }
+      if (_liveStylusHasPressure) {
+        return _liveStylusPressure.clamp(0.0, 1.0);
+      }
     }
     if (pointerPressure.isFinite && pointerPressure > 0.0) {
       return pointerPressure.clamp(0.0, 1.0);

@@ -38,7 +38,13 @@ abstract final class _CfgSlot {
   static const int heightLp = 5; // logical height * 100
   static const int annotationActive = 6;
   static const int locked = 7;
-  static const int count = 8;
+  // Worker -> UI zero-allocation shared telemetry slots (avoiding 240 Hz
+  // SendPort message churn for continuous stylus pressure changes).
+  static const int livePressureScaled = 8; // [0..10000]
+  static const int liveHasPressure = 9; // 0/1
+  static const int liveIsRubber = 10; // 0/1
+  static const int liveTouching = 11; // 0/1
+  static const int count = 12;
 }
 
 /// Manages a lightweight background isolate that passively observes Linux
@@ -59,6 +65,32 @@ final class EvdevStylusWatcher {
   Isolate? _isolate;
   bool _started = false;
   bool _disposed = false;
+
+  /// Latest normalized stylus pressure `[0.0, 1.0]` read synchronously from
+  /// shared memory with zero isolate messaging overhead.
+  double get livePressure {
+    final config = _config;
+    if (config == null || _disposed) return 0.5;
+    return (config[_CfgSlot.livePressureScaled] / 10000.0).clamp(0.0, 1.0);
+  }
+
+  bool get hasLivePressure {
+    final config = _config;
+    if (config == null || _disposed) return false;
+    return config[_CfgSlot.liveHasPressure] != 0;
+  }
+
+  bool get liveTouching {
+    final config = _config;
+    if (config == null || _disposed) return false;
+    return config[_CfgSlot.liveTouching] != 0;
+  }
+
+  bool get liveIsRubber {
+    final config = _config;
+    if (config == null || _disposed) return false;
+    return config[_CfgSlot.liveIsRubber] != 0;
+  }
 
   Future<void> start({
     required bool gestureEnabled,
@@ -514,11 +546,18 @@ void _evdevWorkerMain(List<Object> args) {
               if (active) {
                 dev.detector.reset();
                 final pressure = dev.pressureNorm;
-                final changed =
+                config[_CfgSlot.livePressureScaled] =
+                    (pressure * 10000.0).round().clamp(0, 10000);
+                config[_CfgSlot.liveHasPressure] = 1;
+                config[_CfgSlot.liveIsRubber] = dev.isRubber ? 1 : 0;
+                config[_CfgSlot.liveTouching] = isStylusContact ? 1 : 0;
+                // Only wake the UI isolate via SendPort on discrete contact or
+                // pen <-> rubber transitions; pressure is read directly from
+                // shared memory on every Flutter pointer sample.
+                final discreteChanged =
                     isStylusContact != dev.lastSentTouching ||
-                    dev.isRubber != dev.lastSentRubber ||
-                    (pressure - dev.lastSentPressure).abs() >= 0.015;
-                if (changed) {
+                    dev.isRubber != dev.lastSentRubber;
+                if (discreteChanged) {
                   dev.lastSentPressure = pressure;
                   dev.lastSentRubber = dev.isRubber;
                   dev.lastSentTouching = isStylusContact;

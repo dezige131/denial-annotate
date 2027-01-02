@@ -31,6 +31,7 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
   late final AnimationController _entryController;
   late final AnimationController _rippleController;
   final FocusNode _keyboardFocus = FocusNode(debugLabel: 'denial_annotate_keys');
+  final AnnotationInkCache _inkCache = AnnotationInkCache();
 
   /// Active drawing pointer ID so simultaneous palm/finger contacts never
   /// hijack or split an in-progress stylus stroke.
@@ -76,6 +77,7 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
 
   @override
   void dispose() {
+    _inkCache.dispose();
     _keyboardFocus.dispose();
     _entryController.dispose();
     _rippleController.dispose();
@@ -239,6 +241,7 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
 
     final theme = ShellTheme.of(context);
     final screen = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final hideToolbar = state.toolbarHiddenForScreenshot || screenshotActive;
 
     // Estimate compact/expanded toolbar bounds cleanly for initial placement
@@ -274,7 +277,12 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
                 child: CustomPaint(
                   size: screen,
                   painter: AnnotationCanvasPainter(
+                    inkCache: _inkCache,
+                    devicePixelRatio: dpr,
                     committedStrokes: () => controller.committedStrokes,
+                    documentRevision: () => controller.documentRevision,
+                    documentFullRebuildRevision: () =>
+                        controller.documentFullRebuildRevision,
                     activeStroke: () => controller.activeStroke,
                     eraserCursor: () => controller.eraserCursor,
                     eraserRadius: () =>
@@ -325,24 +333,26 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
             Positioned(
               left: pos.dx,
               top: pos.dy,
-              child: _FloatingAnnotationToolbar(
-                state: state,
-                compact: compact,
-                entryAnimation: _entryController,
-                dragging: _draggingToolbar,
-                onDragStart: () => setState(() {
-                  _toolbarTopLeft ??= pos;
-                  _draggingToolbar = true;
-                }),
-                onDragUpdate: (delta) => setState(() {
-                  final base = _toolbarTopLeft ?? pos;
-                  _toolbarTopLeft = _clampToolbarPosition(
-                    base + delta,
-                    screen,
-                    _toolbarSize,
-                  );
-                }),
-                onDragEnd: () => setState(() => _draggingToolbar = false),
+              child: RepaintBoundary(
+                child: _FloatingAnnotationToolbar(
+                  state: state,
+                  compact: compact,
+                  entryAnimation: _entryController,
+                  dragging: _draggingToolbar,
+                  onDragStart: () => setState(() {
+                    _toolbarTopLeft ??= pos;
+                    _draggingToolbar = true;
+                  }),
+                  onDragUpdate: (delta) => setState(() {
+                    final base = _toolbarTopLeft ?? pos;
+                    _toolbarTopLeft = _clampToolbarPosition(
+                      base + delta,
+                      screen,
+                      _toolbarSize,
+                    );
+                  }),
+                  onDragEnd: () => setState(() => _draggingToolbar = false),
+                ),
               ),
             ),
 

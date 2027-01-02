@@ -88,5 +88,51 @@ void main() {
       expect(mid, lessThan(heavy));
       expect(fixed, equals(6.0));
     });
+
+    test('tracks incremental vs full-rebuild revisions for offscreen caching', () {
+      final doc = AnnotationDocument();
+      expect(doc.revision, 0);
+      expect(doc.fullRebuildRevision, 0);
+
+      doc.addStroke(makeStroke([(0, 0), (50, 50)]));
+      expect(doc.revision, 1);
+      expect(doc.fullRebuildRevision, 0);
+
+      doc.addStroke(makeStroke([(60, 0), (100, 50)]));
+      expect(doc.revision, 2);
+      expect(doc.fullRebuildRevision, 0);
+
+      expect(doc.undo(), isTrue);
+      expect(doc.revision, 3);
+      expect(doc.fullRebuildRevision, 3);
+
+      doc.addStroke(makeStroke([(10, 90), (80, 90)]));
+      expect(doc.revision, 4);
+      expect(doc.fullRebuildRevision, 3);
+
+      expect(doc.clear(), isTrue);
+      expect(doc.revision, 5);
+      expect(doc.fullRebuildRevision, 5);
+    });
+
+    test('withBounds preserves exact hitTest behavior with AABB culling', () {
+      final bounded = AnnotationStroke.withBounds(
+        tool: AnnotationTool.pen,
+        colorValue: 0xFFFF3B30,
+        baseWidth: 4.0,
+        points: const [
+          StrokePoint(100, 200),
+          StrokePoint(150, 220),
+          StrokePoint(200, 240),
+        ],
+      );
+      expect(bounded.minX, 100);
+      expect(bounded.maxX, 200);
+      expect(bounded.minY, 200);
+      expect(bounded.maxY, 240);
+      expect(bounded.hitTest(50, 200, 10), isFalse);
+      expect(bounded.hitTest(150, 220, 5), isTrue);
+      expect(bounded.hitTest(195, 238, 5), isTrue);
+    });
   });
 }
