@@ -18,7 +18,7 @@ Native screen annotation plugin for the [Denial](https://github.com/denialwm/den
   - **Global Shortcut Actions** (`ShellAction`): registers `denial_annotate.toggle` and `denial_annotate.clear` under **Settings → Shortcuts → Denial actions**.
   - **Status Bar Mark** (`ShellStatusMark`): subtle indicator while annotating or holding ink.
 - **Full Annotation Toolset / 完整批注工具**
-  - **Multi-color Pressure-Sensitive Pen**: 8 curated high-contrast colors, 4 widths, smooth variable-width ribbon rendering driven by live hardware `ABS_PRESSURE`.
+  - **Multi-color Pressure-Sensitive Pen**: 8 curated high-contrast colors + 1 arbitrary custom color slot with a native glass HSV color palette (2D saturation/brightness square, hue slider, hex preview, and recent shades), 4 widths, and smooth O(1) GPU ink rendering driven by live hardware `ABS_PRESSURE`.
   - **Highlighter**: translucent wide marker without self-darkening overlaps.
   - **Dual-Mode Eraser**: **Pixel eraser** and **Whole-stroke eraser** with 3 sizes, live ring cursor, and automatic stylus rubber / side double-tap switching (`BTN_TOOL_RUBBER`).
   - **Clear Screen with Undo Toast**: prominent **Clear / 清屏** button in the main toolbar, eraser sub-bar, and collapsed pill, with a temporary **Cleared · Undo** toast to prevent accidental loss.
@@ -35,7 +35,8 @@ Native screen annotation plugin for the [Denial](https://github.com/denialwm/den
 | `Ctrl+Z` | Undo / 撤销 |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo / 重做 |
 | `P` / `H` / `E` | Pen / Highlighter / Eraser（画笔 / 荧光笔 / 橡皮） |
-| `1`–`8` | Select color swatch 1–8 / 快速切换 8 种颜色 |
+| `1`–`8` | Select color swatch 1–8 / 快速切换 8 种预设颜色 |
+| `9` | Select custom color & toggle palette / 切换任意自定义颜色并打开调色盘 |
 | `C` / `Delete` / `Backspace` | Clear screen / 一键清屏 |
 
 ---

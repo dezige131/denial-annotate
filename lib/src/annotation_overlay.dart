@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart' show Icons;
 import 'annotate_controller.dart';
 import 'annotation_model.dart';
 import 'annotation_painter.dart';
+import 'color_picker_popover.dart';
 import 'settings.dart';
 
 /// Full-screen transparent annotation canvas + draggable glass floating toolbar
@@ -92,7 +93,11 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
     final key = event.logicalKey;
 
     if (key == LogicalKeyboardKey.escape) {
-      controller.close();
+      if (ref.read(annotateControllerProvider).colorPickerOpen) {
+        controller.closeColorPicker();
+      } else {
+        controller.close();
+      }
       return KeyEventResult.handled;
     }
     if (ctrl && key == LogicalKeyboardKey.keyZ) {
@@ -127,6 +132,10 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
       return KeyEventResult.handled;
     }
     if (!ctrl) {
+      if (key == LogicalKeyboardKey.digit9) {
+        controller.activateCustomColor();
+        return KeyEventResult.handled;
+      }
       final digitIndex = _digitKeyToPaletteIndex(key);
       if (digitIndex != null && digitIndex < kAnnotationPalette.length) {
         controller.selectColor(kAnnotationPalette[digitIndex]);
@@ -160,6 +169,9 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
 
     if (isMouse && (event.buttons & kPrimaryButton) == 0) {
       return;
+    }
+    if (state.colorPickerOpen) {
+      controller.closeColorPicker();
     }
     if (state.stylusOnly && isTouch) {
       return;
@@ -250,13 +262,34 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
     final estimatedSize = state.toolbarCollapsed
         ? Size(state.strokeCount > 0 ? 164 : 124, 48)
         : Size(
-            compact ? math.min(screen.width - 24, 460) : 600,
+            compact ? math.min(screen.width - 24, 492) : 632,
             compact ? 114 : 100,
           );
     _toolbarSize = estimatedSize;
     final pos = _toolbarTopLeft == null
         ? _defaultToolbarPosition(screen, _toolbarSize)
         : _clampToolbarPosition(_toolbarTopLeft!, screen, _toolbarSize);
+
+    final showColorPicker =
+        !hideToolbar &&
+        !state.toolbarCollapsed &&
+        state.colorPickerOpen &&
+        state.effectiveTool != AnnotationTool.eraser;
+    final pickerWidth = math.min(264.0, math.max(180.0, screen.width - 24.0));
+    final pickerLeft = (pos.dx + (_toolbarSize.width - pickerWidth) * 0.5)
+        .clamp(12.0, math.max(12.0, screen.width - pickerWidth - 12.0))
+        .toDouble();
+    final pickerAboveY = pos.dy - AnnotationColorPickerPopover.estimatedHeight - 10.0;
+    final pickerBelowY = pos.dy + _toolbarSize.height + 10.0;
+    final pickerTop = pickerAboveY >= 44.0
+        ? pickerAboveY
+        : pickerBelowY.clamp(
+            44.0,
+            math.max(
+              44.0,
+              screen.height - AnnotationColorPickerPopover.estimatedHeight - 12.0,
+            ),
+          ).toDouble();
 
     return Focus(
       focusNode: _keyboardFocus,
@@ -339,10 +372,13 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
                   compact: compact,
                   entryAnimation: _entryController,
                   dragging: _draggingToolbar,
-                  onDragStart: () => setState(() {
-                    _toolbarTopLeft ??= pos;
-                    _draggingToolbar = true;
-                  }),
+                  onDragStart: () {
+                    controller.closeColorPicker();
+                    setState(() {
+                      _toolbarTopLeft ??= pos;
+                      _draggingToolbar = true;
+                    });
+                  },
                   onDragUpdate: (delta) => setState(() {
                     final base = _toolbarTopLeft ?? pos;
                     _toolbarTopLeft = _clampToolbarPosition(
@@ -356,7 +392,22 @@ class _AnnotationOverlayState extends ConsumerState<AnnotationOverlay>
               ),
             ),
 
-          if (!hideToolbar && state.clearUndoBannerVisible)
+          if (showColorPicker)
+            Positioned(
+              left: pickerLeft,
+              top: pickerTop,
+              child: RepaintBoundary(
+                child: AnnotationColorPickerPopover(
+                  colorValue: state.customColorValue,
+                  recentColors: state.recentCustomColors,
+                  width: pickerWidth,
+                  onColorChanged: controller.updateCustomColor,
+                  onClose: controller.closeColorPicker,
+                ),
+              ),
+            ),
+
+          if (!hideToolbar && state.clearUndoBannerVisible && !showColorPicker)
             Positioned(
               left: 0,
               right: 0,
@@ -741,12 +792,16 @@ class _ExpandedToolbar extends ConsumerWidget {
           else
             _ColorAndWidthRow(
               selectedColorValue: state.colorValue,
+              customColorValue: state.customColorValue,
+              usingCustomColor: state.usingCustomColor,
+              colorPickerOpen: state.colorPickerOpen,
               widthIndex: state.penWidthIndex,
               compact: compact,
               accent: theme.accent,
               fg: fg,
               hairline: colors.hairline,
               onColorSelected: controller.selectColor,
+              onCustomColorTap: controller.activateCustomColor,
               onWidthSelected: controller.selectPenWidthIndex,
             ),
         ],
@@ -758,22 +813,30 @@ class _ExpandedToolbar extends ConsumerWidget {
 class _ColorAndWidthRow extends StatelessWidget {
   const _ColorAndWidthRow({
     required this.selectedColorValue,
+    required this.customColorValue,
+    required this.usingCustomColor,
+    required this.colorPickerOpen,
     required this.widthIndex,
     required this.compact,
     required this.accent,
     required this.fg,
     required this.hairline,
     required this.onColorSelected,
+    required this.onCustomColorTap,
     required this.onWidthSelected,
   });
 
   final int selectedColorValue;
+  final int customColorValue;
+  final bool usingCustomColor;
+  final bool colorPickerOpen;
   final int widthIndex;
   final bool compact;
   final Color accent;
   final Color fg;
   final Color hairline;
   final ValueChanged<int> onColorSelected;
+  final VoidCallback onCustomColorTap;
   final ValueChanged<int> onWidthSelected;
 
   @override
@@ -786,13 +849,23 @@ class _ColorAndWidthRow extends StatelessWidget {
           _ColorSwatchButton(
             color: Color(colorVal),
             size: swatchSize,
-            selected: selectedColorValue == colorVal,
+            selected: !usingCustomColor && selectedColorValue == colorVal,
             accent: accent,
             hairline: hairline,
             onTap: () => onColorSelected(colorVal),
           ),
           SizedBox(width: compact ? 5 : 6),
         ],
+        CustomColorSwatchButton(
+          customColor: Color(customColorValue),
+          size: swatchSize,
+          selected: usingCustomColor,
+          pickerOpen: colorPickerOpen,
+          accent: accent,
+          hairline: hairline,
+          onTap: onCustomColorTap,
+        ),
+        SizedBox(width: compact ? 5 : 6),
         _ToolbarDivider(color: hairline),
         for (var i = 0; i < kPenWidths.length; i++) ...[
           _WidthDotButton(

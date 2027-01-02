@@ -135,4 +135,58 @@ void main() {
       expect(bounded.hitTest(195, 238, 5), isTrue);
     });
   });
+
+  group('HsvColorValue & recent custom colors', () {
+    test('round-trips arbitrary RGB colors and formats uppercase hex', () {
+      const samples = <int>[
+        0xFFFF3B30,
+        0xFF00C7BE,
+        0xFF5856D6,
+        0xFF30D158,
+        0xFFFFD60A,
+        0xFFFFFFFF,
+        0xFF000000,
+        0xFF7A4B2E,
+      ];
+      for (final sample in samples) {
+        final hsv = HsvColorValue.fromArgb(sample);
+        final rebuilt = hsv.toArgb();
+        // Allow ±1 channel rounding across float HSV round-trip.
+        for (final shift in [16, 8, 0]) {
+          final a = (sample >> shift) & 0xFF;
+          final b = (rebuilt >> shift) & 0xFF;
+          expect((a - b).abs(), lessThanOrEqualTo(1));
+        }
+      }
+      expect(HsvColorValue.formatHexRgb(0xFF00C7BE), '#00C7BE');
+      expect(HsvColorValue.formatHexRgb(0xFF000005), '#000005');
+    });
+
+    test('preserves fallback hue for achromatic white/gray/black', () {
+      final black = HsvColorValue.fromArgb(0xFF000000, fallbackHue: 215.0);
+      expect(black.hue, 215.0);
+      expect(black.value, 0.0);
+
+      final white = HsvColorValue.fromArgb(0xFFFFFFFF, fallbackHue: 142.0);
+      expect(white.hue, 142.0);
+      expect(white.saturation, 0.0);
+      expect(white.value, 1.0);
+    });
+
+    test('pushRecentCustomColor deduplicates, normalizes alpha, and caps length', () {
+      final updated = pushRecentCustomColor(
+        kDefaultRecentCustomColors,
+        0x00123456,
+        maxCount: 6,
+      );
+      expect(updated.length, 6);
+      expect(updated.first, 0xFF123456);
+
+      // Moving an existing item to front does not duplicate it.
+      final moved = pushRecentCustomColor(updated, 0xFFFF2D55, maxCount: 6);
+      expect(moved.length, 6);
+      expect(moved.first, 0xFFFF2D55);
+      expect(moved.where((c) => c == 0xFFFF2D55).length, 1);
+    });
+  });
 }

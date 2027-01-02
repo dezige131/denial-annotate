@@ -25,6 +25,10 @@ final class AnnotateState {
     this.tool = AnnotationTool.pen,
     this.eraserMode = EraserMode.pixel,
     this.colorValue = 0xFFFF3B30,
+    this.customColorValue = kDefaultCustomColorValue,
+    this.usingCustomColor = false,
+    this.colorPickerOpen = false,
+    this.recentCustomColors = kDefaultRecentCustomColors,
     this.penWidthIndex = 1,
     this.eraserWidthIndex = 1,
     this.stylusOnly = false,
@@ -44,6 +48,10 @@ final class AnnotateState {
   final AnnotationTool tool;
   final EraserMode eraserMode;
   final int colorValue;
+  final int customColorValue;
+  final bool usingCustomColor;
+  final bool colorPickerOpen;
+  final List<int> recentCustomColors;
   final int penWidthIndex;
   final int eraserWidthIndex;
   final bool stylusOnly;
@@ -80,6 +88,10 @@ final class AnnotateState {
     AnnotationTool? tool,
     EraserMode? eraserMode,
     int? colorValue,
+    int? customColorValue,
+    bool? usingCustomColor,
+    bool? colorPickerOpen,
+    List<int>? recentCustomColors,
     int? penWidthIndex,
     int? eraserWidthIndex,
     bool? stylusOnly,
@@ -98,6 +110,10 @@ final class AnnotateState {
     tool: tool ?? this.tool,
     eraserMode: eraserMode ?? this.eraserMode,
     colorValue: colorValue ?? this.colorValue,
+    customColorValue: customColorValue ?? this.customColorValue,
+    usingCustomColor: usingCustomColor ?? this.usingCustomColor,
+    colorPickerOpen: colorPickerOpen ?? this.colorPickerOpen,
+    recentCustomColors: recentCustomColors ?? this.recentCustomColors,
     penWidthIndex: penWidthIndex ?? this.penWidthIndex,
     eraserWidthIndex: eraserWidthIndex ?? this.eraserWidthIndex,
     stylusOnly: stylusOnly ?? this.stylusOnly,
@@ -438,7 +454,10 @@ final class AnnotateController extends Notifier<AnnotateState> {
       if (wasTouching && _activeStroke != null) {
         finishPointerStroke();
       }
-      state = state.copyWith(stylusRubberActive: nextRubber);
+      state = state.copyWith(
+        stylusRubberActive: nextRubber,
+        colorPickerOpen: nextRubber ? false : state.colorPickerOpen,
+      );
     }
   }
 
@@ -497,6 +516,7 @@ final class AnnotateController extends Notifier<AnnotateState> {
       stylusOnly: defaultStylusOnly,
       toolbarCollapsed: false,
       toolbarHiddenForScreenshot: false,
+      colorPickerOpen: false,
       triggerGeneration: state.triggerGeneration + 1,
       triggeredByCorner: fromCornerGesture,
       stylusRubberActive: false,
@@ -551,6 +571,7 @@ final class AnnotateController extends Notifier<AnnotateState> {
     state = state.copyWith(
       active: false,
       toolbarHiddenForScreenshot: false,
+      colorPickerOpen: false,
       stylusRubberActive: false,
       clearUndoBannerVisible: false,
       canUndo: _document.canUndo,
@@ -567,7 +588,18 @@ final class AnnotateController extends Notifier<AnnotateState> {
   void selectTool(AnnotationTool tool) {
     if (state.tool == tool && !state.stylusRubberActive) return;
     _cancelActiveStroke();
-    state = state.copyWith(tool: tool, stylusRubberActive: false);
+    final closePicker = tool == AnnotationTool.eraser && state.colorPickerOpen;
+    state = state.copyWith(
+      tool: tool,
+      stylusRubberActive: false,
+      colorPickerOpen: closePicker ? false : state.colorPickerOpen,
+      recentCustomColors: closePicker
+          ? pushRecentCustomColor(
+              state.recentCustomColors,
+              state.customColorValue,
+            )
+          : state.recentCustomColors,
+    );
   }
 
   void setEraserMode(EraserMode mode) {
@@ -580,10 +612,80 @@ final class AnnotateController extends Notifier<AnnotateState> {
     final nextTool = state.effectiveTool == AnnotationTool.eraser
         ? AnnotationTool.pen
         : state.tool;
+    final wasOpen = state.colorPickerOpen;
     state = state.copyWith(
       colorValue: colorValue,
+      usingCustomColor: false,
+      colorPickerOpen: false,
+      recentCustomColors: wasOpen
+          ? pushRecentCustomColor(
+              state.recentCustomColors,
+              state.customColorValue,
+            )
+          : state.recentCustomColors,
       tool: nextTool,
       stylusRubberActive: false,
+    );
+  }
+
+  /// Selects the arbitrary custom color slot and opens (or toggles) the HSV
+  /// palette popover.
+  void activateCustomColor({bool togglePicker = true}) {
+    final nextTool = state.effectiveTool == AnnotationTool.eraser
+        ? AnnotationTool.pen
+        : state.tool;
+    if (!state.usingCustomColor || state.effectiveTool == AnnotationTool.eraser) {
+      _clearBannerTimer?.cancel();
+      state = state.copyWith(
+        colorValue: state.customColorValue,
+        usingCustomColor: true,
+        colorPickerOpen: true,
+        tool: nextTool,
+        stylusRubberActive: false,
+        clearUndoBannerVisible: false,
+      );
+      return;
+    }
+    if (!togglePicker) return;
+    final nextOpen = !state.colorPickerOpen;
+    _clearBannerTimer?.cancel();
+    state = state.copyWith(
+      colorPickerOpen: nextOpen,
+      clearUndoBannerVisible: nextOpen ? false : state.clearUndoBannerVisible,
+      recentCustomColors: nextOpen
+          ? state.recentCustomColors
+          : pushRecentCustomColor(
+              state.recentCustomColors,
+              state.customColorValue,
+            ),
+    );
+  }
+
+  /// Live update while dragging inside the HSV palette popover.
+  void updateCustomColor(int colorValue) {
+    final opaque = colorValue | 0xFF000000;
+    final nextTool = state.effectiveTool == AnnotationTool.eraser
+        ? AnnotationTool.pen
+        : state.tool;
+    state = state.copyWith(
+      colorValue: opaque,
+      customColorValue: opaque,
+      usingCustomColor: true,
+      tool: nextTool,
+      stylusRubberActive: false,
+    );
+  }
+
+  /// Closes the HSV palette popover and commits the current custom shade to
+  /// the recent history strip.
+  void closeColorPicker() {
+    if (!state.colorPickerOpen) return;
+    state = state.copyWith(
+      colorPickerOpen: false,
+      recentCustomColors: pushRecentCustomColor(
+        state.recentCustomColors,
+        state.customColorValue,
+      ),
     );
   }
 
@@ -602,7 +704,18 @@ final class AnnotateController extends Notifier<AnnotateState> {
   }
 
   void toggleToolbarCollapsed() {
-    state = state.copyWith(toolbarCollapsed: !state.toolbarCollapsed);
+    final nextCollapsed = !state.toolbarCollapsed;
+    final closePicker = nextCollapsed && state.colorPickerOpen;
+    state = state.copyWith(
+      toolbarCollapsed: nextCollapsed,
+      colorPickerOpen: closePicker ? false : state.colorPickerOpen,
+      recentCustomColors: closePicker
+          ? pushRecentCustomColor(
+              state.recentCustomColors,
+              state.customColorValue,
+            )
+          : state.recentCustomColors,
+    );
   }
 
   void undo() {
@@ -642,6 +755,9 @@ final class AnnotateController extends Notifier<AnnotateState> {
       });
     }
     _syncDocumentFlags(clearUndoBannerVisible: clearedDoc && state.active);
+    if (state.colorPickerOpen) {
+      closeColorPicker();
+    }
     _notifyCanvas();
   }
 
@@ -657,7 +773,10 @@ final class AnnotateController extends Notifier<AnnotateState> {
   Future<void> captureCleanScreenshot() async {
     if (!state.active || state.toolbarHiddenForScreenshot) return;
     _screenshotRestoreTimer?.cancel();
-    state = state.copyWith(toolbarHiddenForScreenshot: true);
+    state = state.copyWith(
+      toolbarHiddenForScreenshot: true,
+      colorPickerOpen: false,
+    );
     // Give Flutter two frames to repaint without the floating toolbar before
     // asking the compositor to snapshot the scene.
     await Future<void>.delayed(const Duration(milliseconds: 90));

@@ -168,6 +168,129 @@ const List<int> kAnnotationPalette = <int>[
   0xFF1C1C1E, // Ink Black (light backgrounds)
 ];
 
+/// Default color for the 9th (arbitrary custom) palette slot.
+const int kDefaultCustomColorValue = 0xFF00C7BE;
+
+/// Curated initial shades shown in the custom color picker's quick/recent strip.
+const List<int> kDefaultRecentCustomColors = <int>[
+  0xFF00C7BE, // Teal Cyan
+  0xFFFF2D55, // Rose Pink
+  0xFF5856D6, // Indigo
+  0xFF64D2FF, // Sky Blue
+  0xFFA2845E, // Warm Brown
+  0xFF8E8E93, // Neutral Gray
+];
+
+/// Pure-Dart HSV color representation (`hue` in `[0, 360)`, `saturation` and
+/// `value` in `[0, 1]`) for stable custom color picker manipulation and tests.
+final class HsvColorValue {
+  const HsvColorValue(this.hue, this.saturation, this.value);
+
+  /// Converts an ARGB integer to HSV while preserving [fallbackHue] for
+  /// achromatic (gray/white/black) colors so dragging S/V to 0 never snaps Hue.
+  factory HsvColorValue.fromArgb(int argb, {double fallbackHue = 0.0}) {
+    final r = ((argb >> 16) & 0xFF) / 255.0;
+    final g = ((argb >> 8) & 0xFF) / 255.0;
+    final b = (argb & 0xFF) / 255.0;
+    final cMax = math.max(r, math.max(g, b));
+    final cMin = math.min(r, math.min(g, b));
+    final delta = cMax - cMin;
+
+    double h;
+    if (delta <= 1e-6) {
+      h = fallbackHue % 360.0;
+      if (h < 0) h += 360.0;
+    } else if (cMax == r) {
+      h = 60.0 * (((g - b) / delta) % 6.0);
+      if (h < 0) h += 360.0;
+    } else if (cMax == g) {
+      h = 60.0 * (((b - r) / delta) + 2.0);
+    } else {
+      h = 60.0 * (((r - g) / delta) + 4.0);
+    }
+    final s = cMax <= 1e-6 ? 0.0 : delta / cMax;
+    return HsvColorValue(h.clamp(0.0, 360.0), s.clamp(0.0, 1.0), cMax.clamp(0.0, 1.0));
+  }
+
+  final double hue;
+  final double saturation;
+  final double value;
+
+  HsvColorValue copyWith({double? hue, double? saturation, double? value}) =>
+      HsvColorValue(
+        (hue ?? this.hue).clamp(0.0, 360.0),
+        (saturation ?? this.saturation).clamp(0.0, 1.0),
+        (value ?? this.value).clamp(0.0, 1.0),
+      );
+
+  /// Converts this HSV color to an opaque `0xFFRRGGBB` ARGB integer.
+  int toArgb() {
+    final h = ((hue % 360.0) + 360.0) % 360.0;
+    final s = saturation.clamp(0.0, 1.0);
+    final v = value.clamp(0.0, 1.0);
+    final c = v * s;
+    final x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    final m = v - c;
+
+    double r1, g1, b1;
+    if (h < 60.0) {
+      r1 = c;
+      g1 = x;
+      b1 = 0.0;
+    } else if (h < 120.0) {
+      r1 = x;
+      g1 = c;
+      b1 = 0.0;
+    } else if (h < 180.0) {
+      r1 = 0.0;
+      g1 = c;
+      b1 = x;
+    } else if (h < 240.0) {
+      r1 = 0.0;
+      g1 = x;
+      b1 = c;
+    } else if (h < 300.0) {
+      r1 = x;
+      g1 = 0.0;
+      b1 = c;
+    } else {
+      r1 = c;
+      g1 = 0.0;
+      b1 = x;
+    }
+
+    final r = ((r1 + m) * 255.0).round().clamp(0, 255);
+    final g = ((g1 + m) * 255.0).round().clamp(0, 255);
+    final b = ((b1 + m) * 255.0).round().clamp(0, 255);
+    return 0xFF000000 | (r << 16) | (g << 8) | b;
+  }
+
+  /// Formats an ARGB integer as `#RRGGBB` uppercase hex.
+  static String formatHexRgb(int argb) {
+    final rgb = argb & 0x00FFFFFF;
+    return '#${rgb.toRadixString(16).toUpperCase().padLeft(6, '0')}';
+  }
+}
+
+/// Inserts [argb] (normalized opaque) at the front of [recent], deduplicated
+/// and capped at [maxCount] entries.
+List<int> pushRecentCustomColor(
+  List<int> recent,
+  int argb, {
+  int maxCount = 6,
+}) {
+  final opaque = argb | 0xFF000000;
+  final next = <int>[
+    opaque,
+    for (final c in recent)
+      if ((c | 0xFF000000) != opaque) c | 0xFF000000,
+  ];
+  if (next.length > maxCount) {
+    return List<int>.unmodifiable(next.sublist(0, maxCount));
+  }
+  return List<int>.unmodifiable(next);
+}
+
 /// Four quick pen thickness presets in logical pixels.
 const List<double> kPenWidths = <double>[2.5, 4.5, 8.0, 14.0];
 
