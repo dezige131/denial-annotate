@@ -107,6 +107,17 @@ class _RainbowRingSwatchPainter extends CustomPainter {
     Color(0xFFFF3B30),
   ];
 
+  static const List<double> _spectrumStops = <double>[
+    0.0,
+    1.0 / 7.0,
+    2.0 / 7.0,
+    3.0 / 7.0,
+    4.0 / 7.0,
+    5.0 / 7.0,
+    6.0 / 7.0,
+    1.0,
+  ];
+
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width * 0.5, size.height * 0.5);
@@ -128,9 +139,9 @@ class _RainbowRingSwatchPainter extends CustomPainter {
       ..isAntiAlias = true;
     canvas.drawCircle(center, radius - ringWidth + 0.4, sepPaint);
 
-    // Conic rainbow ring.
+    // Conic rainbow ring (explicit colorStops required by dart:ui when colors.length > 2).
     final ringPaint = Paint()
-      ..shader = ui.Gradient.sweep(center, _spectrum)
+      ..shader = ui.Gradient.sweep(center, _spectrum, _spectrumStops)
       ..style = PaintingStyle.stroke
       ..strokeWidth = ringWidth
       ..isAntiAlias = true;
@@ -599,6 +610,16 @@ class _HueBarPainter extends CustomPainter {
     Color(0xFFFF0000),
   ];
 
+  static const List<double> _hueColorStops = <double>[
+    0.0,
+    1.0 / 6.0,
+    2.0 / 6.0,
+    3.0 / 6.0,
+    4.0 / 6.0,
+    5.0 / 6.0,
+    1.0,
+  ];
+
   @override
   void paint(Canvas canvas, Size size) {
     final trackHeight = 14.0;
@@ -614,6 +635,7 @@ class _HueBarPainter extends CustomPainter {
         Offset(0, top),
         Offset(size.width, top),
         _hueStops,
+        _hueColorStops,
       );
     canvas.drawRRect(rrect, trackPaint);
 
